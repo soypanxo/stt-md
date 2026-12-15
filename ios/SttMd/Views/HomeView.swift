@@ -147,18 +147,19 @@ struct HomeView: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
-    /// What is still missing for a recording to end up as a note in the
-    /// vault, until nothing is.
+    /// What is still missing for a recording to end up as a note, until
+    /// nothing is. The Gemini key is listed but optional: without it the note
+    /// carries the transcript alone, so it alone does not keep the list up.
     @ViewBuilder
     private var setup: some View {
         let settings = model.settings
         let steps: [(done: Bool, text: String)] = [
             (micGranted, "Permiso de micrófono"),
             (Transcriber.isDownloaded(settings.whisperModel), "Modelo de Whisper en el teléfono"),
-            (settings.hasGeminiKey, "API key de Gemini"),
-            (settings.hasGithubToken && settings.repository.contains("/"), "Repositorio de GitHub"),
+            (settings.destinationReady, settings.destination == .github ? "Repositorio de GitHub" : "Carpeta para las notas"),
+            (settings.hasGeminiKey, "API key de Gemini, para el resumen (opcional)"),
         ]
-        if steps.contains(where: { !$0.done }), !model.isRecording {
+        if steps.dropLast().contains(where: { !$0.done }), !model.isRecording {
             Button(action: openSettings) {
                 VStack(alignment: .leading, spacing: 7) {
                     Text("PARA DEJARLA LISTA")

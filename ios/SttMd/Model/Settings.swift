@@ -15,6 +15,19 @@ struct Config: Sendable, Equatable {
     var githubToken: String?
     var meetingsDir: String
     var areasDir: String
+    var destination: Destination = .phone
+    /// The folder picked for `.folder`, already resolved from its bookmark.
+    var folder: URL?
+
+    /// Where the note is written when the destination is a folder on the
+    /// phone; nil for GitHub, or for a folder still to be picked.
+    var local: LocalVault? {
+        switch destination {
+        case .phone: LocalVault(root: LocalVault.documents, scoped: false)
+        case .folder: folder.map { LocalVault(root: $0, scoped: true) }
+        case .github: nil
+        }
+    }
 
     var github: GitHub? {
         guard let githubToken, hasRepository else { return nil }
@@ -68,6 +81,10 @@ final class Settings {
     var branch: String { didSet { store(branch, "branch") } }
     var meetingsDir: String { didSet { store(meetingsDir, "meetingsDir") } }
     var areasDir: String { didSet { store(areasDir, "areasDir") } }
+    var destination: Destination { didSet { store(destination.rawValue, "destination") } }
+    /// The picked folder's name, to show; nil until one is picked.
+    private(set) var folderName: String?
+    @ObservationIgnored private var folderBookmark: Data?
 
     private(set) var hasGeminiKey: Bool
     private(set) var hasGithubToken: Bool
@@ -84,10 +101,58 @@ final class Settings {
         }
         repository = typed("repository") ?? Self.built("VaultRepository") ?? ""
         branch = defaults.string(forKey: "branch") ?? ""
-        meetingsDir = typed("meetingsDir") ?? Self.built("VaultMeetingsDir") ?? "2-calendar/{year}/{month}/meetings"
+        meetingsDir = typed("meetingsDir") ?? Self.built("VaultMeetingsDir") ?? "reuniones/{year}/{month}"
         areasDir = typed("areasDir") ?? Self.built("VaultAreasDir") ?? ""
         hasGeminiKey = Keychain.get("gemini") != nil
         hasGithubToken = Keychain.get("github") != nil
+        // Whoever connected GitHub before there was a choice keeps it.
+        destination = typed("destination").flatMap(Destination.init(rawValue:)) ?? (Keychain.get("github") != nil ? .github : .phone)
+        folderBookmark = defaults.data(forKey: "folderBookmark")
+        folderName = typed("folderName")
+    }
+
+    /// Remembers a folder picked in the Files sheet. False when iOS would not
+    /// give a bookmark to it.
+    @discardableResult
+    func setFolder(_ url: URL) -> Bool {
+        let opened = url.startAccessingSecurityScopedResource()
+        defer { if opened { url.stopAccessingSecurityScopedResource() } }
+        guard let bookmark = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) else {
+            return false
+        }
+        folderBookmark = bookmark
+        folderName = url.lastPathComponent
+        UserDefaults.standard.set(bookmark, forKey: "folderBookmark")
+        UserDefaults.standard.set(url.lastPathComponent, forKey: "folderName")
+        return true
+    }
+
+    /// The picked folder, wherever it moved. A bookmark iOS calls stale still
+    /// resolves; it is renewed so it keeps doing so.
+    private var folder: URL? {
+        guard let folderBookmark else { return nil }
+        var stale = false
+        guard let url = try? URL(resolvingBookmarkData: folderBookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) else {
+            return nil
+        }
+        if stale {
+            let opened = url.startAccessingSecurityScopedResource()
+            defer { if opened { url.stopAccessingSecurityScopedResource() } }
+            if let renewed = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+                self.folderBookmark = renewed
+                UserDefaults.standard.set(renewed, forKey: "folderBookmark")
+            }
+        }
+        return url
+    }
+
+    /// Whether a note has somewhere to go.
+    var destinationReady: Bool {
+        switch destination {
+        case .phone: true
+        case .folder: folderBookmark != nil
+        case .github: hasGithubToken && Config.repositoryName(repository).contains("/")
+        }
     }
 
     /// Both return whether the Keychain took the value.
@@ -116,7 +181,9 @@ final class Settings {
             branch: branch.trimmingCharacters(in: .whitespaces),
             githubToken: Keychain.get("github"),
             meetingsDir: meetingsDir.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")),
-            areasDir: areasDir.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+            areasDir: areasDir.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")),
+            destination: destination,
+            folder: destination == .folder ? folder : nil
         )
     }
 

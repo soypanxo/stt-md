@@ -27,8 +27,11 @@ struct Job: Codable, Identifiable, Equatable, Sendable {
     var summaryModel: String?
     /// The note's file name without `.md`, once it is written on the phone.
     var noteStem: String?
-    /// Where the note went in the repository.
+    /// Where the note went, relative to the repository or the folder.
     var notePath: String?
+    /// The destination it was saved to (`Destination`'s raw value), once it
+    /// is there. Older jobs only have `noteURL`.
+    var savedTo: String?
     /// The note on GitHub, once it is there.
     var noteURL: String?
 
@@ -40,7 +43,7 @@ struct Job: Codable, Identifiable, Equatable, Sendable {
 
     var audioFile: String { "\(id).caf" }
     var durationMin: Int { max(1, Int((Double(durationSec ?? 0) / 60).rounded())) }
-    var uploaded: Bool { noteURL != nil }
+    var uploaded: Bool { savedTo != nil || noteURL != nil }
 
     /// "2 dic 15:30 · 42 min"
     var meta: String {
@@ -136,7 +139,7 @@ final class JobStore {
         return files.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
     }
 
-    /// Drops the audio of the meetings whose note is already in the vault.
+    /// Drops the audio of the meetings whose note is already saved.
     func deleteUploadedAudio() {
         for job in jobs where job.uploaded {
             try? FileManager.default.removeItem(at: Paths.audio(job))

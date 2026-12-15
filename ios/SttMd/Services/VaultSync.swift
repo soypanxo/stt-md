@@ -61,6 +61,12 @@ struct VaultNote: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+/// Where the list of meetings comes from: the same place notes go to.
+enum NoteSource: Sendable, Equatable {
+    case github(GitHub)
+    case local(LocalVault)
+}
+
 /// The vault's meetings on the phone: every note under the meetings folder,
 /// from the Mac or from here, kept on disk so the list opens with no signal.
 @MainActor
@@ -72,7 +78,7 @@ final class VaultSync {
     private(set) var lastSync: Date?
     /// Why the last sync did not finish; the list keeps what it had.
     private(set) var problem: String?
-    private(set) var github: GitHub?
+    private(set) var source: NoteSource?
     private(set) var branch: String?
 
     /// A sync that is not asked for skips when the last one is this fresh.
@@ -94,55 +100,42 @@ final class VaultSync {
         notes.first { $0.path == path }
     }
 
+    /// The note's page on GitHub; a folder has no page to open.
     func url(_ note: VaultNote) -> URL? {
-        guard let github, let branch else { return nil }
+        guard case let .github(github) = source, let branch else { return nil }
         return URL(string: github.page(note.path, branch: branch))
     }
 
+    /// `missing` is what to say when there is no source yet.
     func sync(
-        github: GitHub?,
+        source: NoteSource?,
+        missing: String,
         meetingsDir: String,
         force: Bool,
         branch resolve: @MainActor (GitHub) async throws -> String
     ) async {
         guard !syncing else { return }
-        guard let github else {
-            problem = "Conecta GitHub en Ajustes para ver las reuniones del vault."
+        guard let source else {
+            problem = missing
             return
         }
-        if !force, self.github == github, let lastSync, Date.now.timeIntervalSince(lastSync) < Self.freshFor {
+        if !force, self.source == source, let lastSync, Date.now.timeIntervalSince(lastSync) < Self.freshFor {
             return
         }
         syncing = true
         defer { syncing = false }
 
         do {
-            let branch = try await resolve(github)
-            let folder = FolderPattern(meetingsDir)
-            let found = try await github.tree(branch: branch).filter { $0.type == "blob" && folder.contains($0.path) }
-
-            let known = Dictionary(notes.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
-            var kept: [VaultNote] = []
-            var missing: [GitHub.TreeEntry] = []
-            for entry in found {
-                if let note = known[entry.path], note.sha == entry.sha,
-                   FileManager.default.fileExists(atPath: Paths.note(note).path) {
-                    kept.append(note)
-                } else {
-                    missing.append(entry)
-                }
+            switch source {
+            case let .github(github):
+                let branch = try await resolve(github)
+                notes = try await fetch(github, branch: branch, meetingsDir: meetingsDir)
+                self.branch = branch
+            case let .local(vault):
+                notes = try await read(vault, meetingsDir: meetingsDir)
+                branch = nil
             }
-
-            let downloaded = try await Self.download(missing, from: github, branch: branch)
-            for (entry, markdown) in downloaded {
-                let note = VaultNote(path: entry.path, sha: entry.sha, markdown: markdown)
-                try? markdown.write(to: Paths.note(note), atomically: true, encoding: .utf8)
-                kept.append(note)
-            }
-
-            notes = kept.sorted { $0.date > $1.date }
-            self.github = github
-            self.branch = branch
+            self.source = source
             lastSync = .now
             problem = nil
             save()
@@ -152,6 +145,45 @@ final class VaultSync {
         } catch {
             problem = error.localizedDescription
         }
+    }
+
+    private func fetch(_ github: GitHub, branch: String, meetingsDir: String) async throws -> [VaultNote] {
+        let folder = FolderPattern(meetingsDir)
+        let found = try await github.tree(branch: branch).filter { $0.type == "blob" && folder.contains($0.path) }
+
+        let known = Dictionary(notes.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        var kept: [VaultNote] = []
+        var missing: [GitHub.TreeEntry] = []
+        for entry in found {
+            if let note = known[entry.path], note.sha == entry.sha,
+               FileManager.default.fileExists(atPath: Paths.note(note).path) {
+                kept.append(note)
+            } else {
+                missing.append(entry)
+            }
+        }
+
+        let downloaded = try await Self.download(missing, from: github, branch: branch)
+        for (entry, markdown) in downloaded {
+            let note = VaultNote(path: entry.path, sha: entry.sha, markdown: markdown)
+            try? markdown.write(to: Paths.note(note), atomically: true, encoding: .utf8)
+            kept.append(note)
+        }
+        return kept.sorted { $0.date > $1.date }
+    }
+
+    /// Off the main thread: a folder in iCloud Drive may have to bring a note
+    /// down before it can be read.
+    private func read(_ vault: LocalVault, meetingsDir: String) async throws -> [VaultNote] {
+        let found = try await Task.detached { try vault.meetings(meetingsDir) }.value
+        return found.map { file in
+            let note = VaultNote(path: file.path, sha: LocalVault.digest(file.markdown), markdown: file.markdown)
+            if !FileManager.default.fileExists(atPath: Paths.note(note).path) {
+                try? file.markdown.write(to: Paths.note(note), atomically: true, encoding: .utf8)
+            }
+            return note
+        }
+        .sorted { $0.date > $1.date }
     }
 
     /// A few at a time: one request per note, and a vault can have hundreds.

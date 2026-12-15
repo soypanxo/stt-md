@@ -59,11 +59,18 @@ final class AppModel {
 
     var isRecording: Bool { recorder.isRecording }
 
-    /// Brings the vault's meetings to the phone. Unasked, it skips when the
-    /// last sync is a couple of minutes old.
+    /// Brings the meetings of the chosen destination to the list. Unasked,
+    /// it skips when the last sync is a couple of minutes old.
     func syncVault(force: Bool = false) async {
         let config = settings.config
-        await vault.sync(github: config.github, meetingsDir: config.meetingsDir, force: force) { [processor] github in
+        let source: NoteSource? = switch config.destination {
+        case .github: config.github.map(NoteSource.github)
+        case .phone, .folder: config.local.map(NoteSource.local)
+        }
+        let missing = config.destination == .github
+            ? "Conecta GitHub en Ajustes para ver las reuniones del vault."
+            : "Elige la carpeta en Ajustes para ver sus reuniones."
+        await vault.sync(source: source, missing: missing, meetingsDir: config.meetingsDir, force: force) { [processor] github in
             try await processor.branch(of: github, config: config)
         }
     }

@@ -100,7 +100,7 @@ struct NotesView: View {
 
     private var vacio: String {
         if !query.isEmpty { return "Ninguna nota dice eso." }
-        if model.vault.syncing { return "Trayendo las reuniones del vault…" }
+        if model.vault.syncing { return "Trayendo las reuniones…" }
         return "Todavía no hay notas. Graba una reunión y aparece acá."
     }
 
@@ -118,7 +118,7 @@ struct NotesView: View {
         .foregroundStyle(Color.texto2)
         .frame(width: 36, height: 36)
         .disabled(model.vault.syncing)
-        .accessibilityLabel("Sincronizar con el vault")
+        .accessibilityLabel("Sincronizar las notas")
     }
 
     private var estado: some View {
@@ -128,7 +128,7 @@ struct NotesView: View {
             } else if model.vault.syncing {
                 Text("Sincronizando…")
             } else if let last = model.vault.lastSync {
-                Text("\(model.vault.notes.count) reuniones en el vault · al día \(Stamp.string(last, "HH:mm"))")
+                Text("\(model.vault.notes.count) reuniones · al día \(Stamp.string(last, "HH:mm"))")
             }
         }
         .font(.mono(11, relativeTo: .caption1))
@@ -191,7 +191,7 @@ private struct NoteRow: View {
             HStack(spacing: 6) {
                 Text(meta)
                 if onlyHere {
-                    Text("· solo en el teléfono")
+                    Text("· sin guardar")
                 }
             }
             .font(.mono(11, relativeTo: .caption1))
@@ -271,7 +271,7 @@ struct NoteDetailView: View {
                         if let url {
                             Button("Abrir en GitHub") { openURL(url) }
                         } else if let job, job.status == .pending || job.status == .failed {
-                            Button("Subir ahora") { model.processor.retry(job) }
+                            Button("Guardar ahora") { model.processor.retry(job) }
                         }
                         ShareLink(item: file) { Text("Compartir") }
                     }

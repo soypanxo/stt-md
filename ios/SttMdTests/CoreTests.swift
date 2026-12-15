@@ -237,3 +237,56 @@ private func summary() -> MeetingSummary {
         #expect(throws: Gemini.Failure.self) { try Gemini.parse(Data(cut.utf8)) }
     }
 }
+
+@Suite struct LocalVaultTests {
+    private func temporaryVault() throws -> LocalVault {
+        let root = FileManager.default.temporaryDirectory.appending(path: "stt-md-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return LocalVault(root: root, scoped: false)
+    }
+
+    @Test func aNoteIsWrittenInItsFolderAndNeverOverwritten() throws {
+        let vault = try temporaryVault()
+        defer { try? FileManager.default.removeItem(at: vault.root) }
+        try vault.create("reuniones/2026/12/a.md", content: "primera")
+        try vault.create("reuniones/2026/12/a.md", content: "segunda")
+        #expect(try vault.read("reuniones/2026/12/a.md") == "primera")
+        #expect(try vault.read("reuniones/2026/12/b.md") == nil)
+    }
+
+    @Test func theMeetingsAreTheNotesUnderThePattern() throws {
+        let vault = try temporaryVault()
+        defer { try? FileManager.default.removeItem(at: vault.root) }
+        try vault.create("reuniones/2026/12/a.md", content: "# A\n")
+        try vault.create("reuniones/2026/12/notas/b.md", content: "# B\n")
+        try vault.create("otra/2026/12/c.md", content: "# C\n")
+        try vault.create(".git/HEAD.md", content: "x")
+        let found = try vault.meetings("reuniones/{year}/{month}")
+        #expect(found.map { $0.path } == ["reuniones/2026/12/a.md"])
+        #expect(found.first?.markdown == "# A\n")
+    }
+
+    @Test func anEmptyPatternIsTheRoot() throws {
+        #expect(FolderPattern("").contains("2026-12-02-1530-algo.md"))
+        #expect(!FolderPattern("").contains("sub/2026-12-02-1530-algo.md"))
+    }
+
+    @Test func aFolderHasAVocabularyOnlyWhenTheMacPublishesOne() throws {
+        let vault = try temporaryVault()
+        defer { try? FileManager.default.removeItem(at: vault.root) }
+        try vault.create("areas/work/acme/acme.md", content: "# Acme\n")
+        #expect(try Vocabulary.read(from: vault, areasDir: "areas") == nil)
+
+        try vault.create(Vocabulary.indexPath, content: #"{"tags":["crm","meeting"]}"#)
+        let vocabulary = try #require(try Vocabulary.read(from: vault, areasDir: "areas"))
+        #expect(vocabulary.tags == ["crm", "meeting"])
+        #expect(vocabulary.wikilinks == ["acme"])
+        #expect(vocabulary.areas == ["work", "work/acme"])
+    }
+
+    @Test func theSameTextHasTheSameDigest() {
+        #expect(LocalVault.digest("hola") == LocalVault.digest("hola"))
+        #expect(LocalVault.digest("hola") != LocalVault.digest("chao"))
+        #expect(LocalVault.digest("").count == 64)
+    }
+}
