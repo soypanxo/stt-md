@@ -7,9 +7,13 @@ use std::process::Command;
 use std::thread;
 
 #[cfg(target_os = "macos")]
-const START: &str = "/System/Library/Sounds/Tink.aiff";
+const START: &str = "/System/Library/Sounds/Bottle.aiff";
 #[cfg(target_os = "macos")]
 const STOP: &str = "/System/Library/Sounds/Pop.aiff";
+/// Well under the system volume: at full volume, through headphones, the
+/// cue was a jolt.
+#[cfg(target_os = "macos")]
+const VOLUME: f32 = 0.3;
 
 pub fn play_start() {
     #[cfg(target_os = "macos")]
@@ -24,7 +28,7 @@ pub fn play_stop() {
 #[cfg(target_os = "macos")]
 fn play_async(path: &'static str) {
     thread::spawn(move || {
-        let _ = Command::new("afplay").arg(path).status();
+        let _ = Command::new("afplay").arg("-v").arg(VOLUME.to_string()).arg(path).status();
     });
 }
 
@@ -45,7 +49,7 @@ pub mod dictation {
     use objc2::{class, msg_send};
     use objc2_foundation::NSString;
 
-    use super::{play_async, START, STOP};
+    use super::{play_async, START, STOP, VOLUME};
 
     #[link(name = "AppKit", kind = "framework")]
     unsafe extern "C" {}
@@ -63,7 +67,9 @@ pub mod dictation {
             let sound: *mut AnyObject = msg_send![class!(NSSound), alloc];
             let sound: *mut AnyObject =
                 msg_send![sound, initWithContentsOfFile: &*NSString::from_str(path), byReference: true];
-            Retained::from_raw(sound)
+            let sound = Retained::from_raw(sound)?;
+            let _: () = msg_send![&*sound, setVolume: VOLUME];
+            Some(sound)
         }
     }
 
