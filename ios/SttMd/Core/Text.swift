@@ -104,7 +104,9 @@ struct FolderPattern {
                 rest = rest.dropFirst()
             }
         }
-        regex = try? NSRegularExpression(pattern: "^\(expression)/[^/]+\\.md$")
+        // An empty pattern is the root itself.
+        let folder = expression.isEmpty ? "" : expression + "/"
+        regex = try? NSRegularExpression(pattern: "^\(folder)[^/]+\\.md$")
     }
 
     func contains(_ path: String) -> Bool {

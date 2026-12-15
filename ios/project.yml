@@ -37,6 +37,10 @@ targets:
       path: SttMd/Info.plist
       properties:
         CFBundleDisplayName: stt-md
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen:
           UIColorName: Fondo
         NSMicrophoneUsageDescription: stt-md graba tus reuniones para transcribirlas en el teléfono. El audio no sale del dispositivo.
@@ -63,6 +67,8 @@ targets:
       path: SttMdWidgets/Info.plist
       properties:
         CFBundleDisplayName: stt-md
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UIAppFonts: [InterTight.ttf, GeistMono.ttf]
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension

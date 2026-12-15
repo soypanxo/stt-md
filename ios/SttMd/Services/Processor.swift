@@ -1,7 +1,7 @@
 import Foundation
 
 /// Turns each recording in the queue into a note in the vault: transcribe,
-/// summarize, upload. Every step leaves its result on disk, so a job that is
+/// summarize, save where the settings say. Every step leaves its result on disk, so a job that is
 /// interrupted goes on from the step it was at, not from the audio.
 @MainActor
 @Observable
@@ -19,7 +19,7 @@ final class Processor {
             case .loadingModel: "Preparando el modelo"
             case .transcribing: "Transcribiendo"
             case .summarizing: "Resumiendo"
-            case .uploading: "Subiendo a GitHub"
+            case .uploading: "Guardando la nota"
             }
         }
 
@@ -168,16 +168,28 @@ final class Processor {
                 store.save(job)
             }
 
-            guard let github = config.github, let stem = job.noteStem else {
-                throw Waiting(message: "Falta conectar GitHub en Ajustes: la nota está solo en el teléfono.")
-            }
-            set(job, .uploading)
-            let branch = try await branch(of: github, config: config)
-            let path = "\(expandPattern(config.meetingsDir, date: job.startedAt))/\(stem).md"
+            guard let stem = job.noteStem else { throw Waiting(message: "La nota no quedó escrita en la app: se reintenta sola.") }
+            let folder = expandPattern(config.meetingsDir, date: job.startedAt)
+            let path = folder.isEmpty ? "\(stem).md" : "\(folder)/\(stem).md"
             let markdown = try String(contentsOf: Paths.note(job), encoding: .utf8)
-            job.noteURL = try await github.create(
-                path, content: markdown, message: "meeting: \(job.title ?? stem) (stt-md iPhone)", branch: branch
-            )
+            switch config.destination {
+            case .github:
+                guard let github = config.github else {
+                    throw Waiting(message: "Falta conectar GitHub en Ajustes: la nota está solo en la app.")
+                }
+                set(job, .uploading)
+                let branch = try await branch(of: github, config: config)
+                job.noteURL = try await github.create(
+                    path, content: markdown, message: "meeting: \(job.title ?? stem) (stt-md iPhone)", branch: branch
+                )
+            case .phone, .folder:
+                guard let local = config.local else {
+                    throw Waiting(message: "Falta elegir la carpeta en Ajustes: la nota está solo en la app.")
+                }
+                set(job, .uploading)
+                try await Task.detached { try local.create(path, content: markdown) }.value
+            }
+            job.savedTo = config.destination.rawValue
             job.notePath = path
             job.status = .done
             job.lastError = nil
@@ -213,20 +225,27 @@ final class Processor {
     }
 
     private func summarize(_ segments: [Segment], config: Config) async throws -> MeetingSummary {
-        guard let key = config.geminiKey else {
-            throw Waiting(message: "Falta la API key de Gemini en Ajustes: la transcripción ya está guardada.")
-        }
+        // With no key the meeting is still worth a note: its transcript.
+        guard let key = config.geminiKey else { return .transcriptOnly }
         let transcript = segments.map(\.line).joined()
 
         var vocabulary: Vocabulary?
-        if let github = config.github {
-            do {
-                let branch = try await branch(of: github, config: config)
-                let fetched = try await Vocabulary.fetch(from: github, branch: branch, areasDir: config.areasDir)
-                fetched.cache()
-                vocabulary = fetched
-            } catch is URLError {
-                vocabulary = Vocabulary.cached()
+        switch config.destination {
+        case .github:
+            if let github = config.github {
+                do {
+                    let branch = try await branch(of: github, config: config)
+                    let fetched = try await Vocabulary.fetch(from: github, branch: branch, areasDir: config.areasDir)
+                    fetched.cache()
+                    vocabulary = fetched
+                } catch is URLError {
+                    vocabulary = Vocabulary.cached()
+                }
+            }
+        case .phone, .folder:
+            if let local = config.local {
+                let areasDir = config.areasDir
+                vocabulary = try? await Task.detached { try Vocabulary.read(from: local, areasDir: areasDir) }.value
             }
         }
         let prompt = vocabulary.map { Prompts.summary(transcript: transcript, vocabulary: $0) }

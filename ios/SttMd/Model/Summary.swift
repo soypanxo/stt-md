@@ -62,6 +62,13 @@ extension MeetingSummary {
         )
     }
 
+    /// The note of a meeting recorded with no Gemini key: the transcript,
+    /// and how to get summaries.
+    static let transcriptOnly = MeetingSummary(
+        title: "Reunión",
+        summaryMd: "Esta nota trae solo la transcripción. Con una API key de Gemini en Ajustes, las próximas reuniones llegan con resumen, decisiones y tareas."
+    )
+
     /// Simple mode, with no vault to check against: clean names, drop
     /// deadlines that are not dates, keep a few kebab-case tags.
     mutating func normalizeSimple(maxTags: Int) {

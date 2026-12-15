@@ -12,6 +12,6 @@ APP_BUNDLE_ID = dev.stt-md.ios
 //   VAULT_MEETINGS_DIR = journey/{year}/{month}/meetings
 //   VAULT_AREAS_DIR = areas
 VAULT_REPOSITORY =
-VAULT_MEETINGS_DIR = 2-calendar/{year}/{month}/meetings
+VAULT_MEETINGS_DIR = reuniones/{year}/{month}
 VAULT_AREAS_DIR =
 #include? "Local.xcconfig"
