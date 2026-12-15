@@ -1,6 +1,7 @@
 pub mod daily_appender;
 pub mod git;
 pub mod meeting_writer;
+pub mod phone;
 pub mod scanner;
 pub mod simple_writer;
 
