@@ -123,3 +123,40 @@ jobs:
 
       - name: Check
         run: cargo check --all-targets --locked
+
+  ios:
+    name: iPhone (build, test)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Newest Xcode on the runner
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          xcodebuild -version
+
+      - name: Generate the project
+        working-directory: ios
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Test on the newest iPhone simulator
+        working-directory: ios
+        run: |
+          set -o pipefail
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          best = None
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              if "iOS-" not in runtime:
+                  continue
+              version = tuple(int(x) for x in runtime.split("iOS-")[1].split("-"))
+              for device in devices:
+                  if device["name"].startswith("iPhone") and (best is None or version > best[0]):
+                      best = (version, device["udid"])
+          print(best[1])
+          ')
+          xcodebuild test -project SttMd.xcodeproj -scheme SttMd -destination "id=$udid" \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/xcodebuild.log | grep -E "error:|warning: .*SttMd|Test run|✔|✘|BUILD|TEST" || true
+          grep -q "TEST SUCCEEDED" /tmp/xcodebuild.log
