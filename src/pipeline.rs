@@ -66,6 +66,8 @@ pub struct ProcessedMeeting {
     pub segments: usize,
     /// The note was written but its link could not be added to the daily.
     pub daily_error: Option<String>,
+    /// The note was written but could not be committed or pushed.
+    pub git_error: Option<String>,
 }
 
 /// The recording holds nothing a note could be made of: too short, or no
@@ -228,7 +230,7 @@ pub fn process(
                 .daily_template
                 .as_deref()
                 .and_then(|rel| std::fs::read_to_string(vault_root.join(rel)).ok());
-            let daily_error = vault::daily_appender::append_meeting_link(
+            let daily = vault::daily_appender::append_meeting_link(
                 vault_root,
                 &vault::expand_pattern(&cfg.daily_note, &input.started_at),
                 daily_template.as_deref(),
@@ -237,12 +239,30 @@ pub fn process(
                 &written.stem,
                 duration_min,
             )
-            .map(|daily| println!("[stt-md] updated daily {}", daily.display()))
+            .inspect(|daily| println!("[stt-md] updated daily {}", daily.display()))
             .map_err(|e| {
                 eprintln!("[stt-md] could not update the daily note: {e:#}");
                 format!("{e:#}")
-            })
-            .err();
+            });
+            let daily_error = daily.as_ref().err().cloned();
+
+            let git_error = cfg
+                .vault_git
+                .then(|| {
+                    let mut files = vec![written.absolute_path.as_path()];
+                    files.extend(daily.as_deref().ok());
+                    vault::git::commit_and_push(vault_root, &files, &vault::git::commit_message(&summary.title))
+                })
+                .and_then(|synced| match synced {
+                    Ok(_) => {
+                        println!("[stt-md] committed and pushed the meeting");
+                        None
+                    }
+                    Err(e) => {
+                        eprintln!("[stt-md] could not sync the vault: {e:#}");
+                        Some(format!("{e:#}"))
+                    }
+                });
 
             Ok(ProcessedMeeting {
                 note_path: written.absolute_path,
@@ -251,6 +271,7 @@ pub fn process(
                 model: summary.model,
                 segments: segments.len(),
                 daily_error,
+                git_error,
             })
         }
         OutputMode::Simple => {
@@ -283,6 +304,7 @@ pub fn process(
                 model: summary.model,
                 segments: segments.len(),
                 daily_error: None,
+                git_error: None,
             })
         }
     }
